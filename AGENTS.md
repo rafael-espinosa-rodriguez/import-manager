@@ -37,6 +37,16 @@ Compilar (Windows, desde la raíz):
 .\gradlew.bat assembleDebug
 ```
 
+> **Importante (ruta con `!`)**: la carpeta del proyecto contiene `!`
+> (`PROYECTOS NO BORRAR !`). KSP 2.3.5 falla con
+> `InvalidPathException` porque interpreta el `!` como separador de jar. Si el
+> build falla en `kspDebugKotlin`, compilar usando una unidad virtual sin `!`:
+>
+> ```powershell
+> cmd /c 'subst Q: "<ruta real del proyecto>"'
+> # luego ejecutar gradlew con workdir Q:\
+> ```
+
 Instalar conservando datos (misma firma):
 
 ```powershell
