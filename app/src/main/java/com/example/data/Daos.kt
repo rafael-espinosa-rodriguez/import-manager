@@ -82,3 +82,54 @@ interface CustomerDao {
     @Query("DELETE FROM customers")
     suspend fun deleteAllCustomers()
 }
+
+@Dao
+interface PromoVariantDao {
+    @Query("SELECT * FROM promo_variants ORDER BY sortOrder ASC, id ASC")
+    fun getAllVariantsFlow(): Flow<List<PromoVariant>>
+
+    @Query("SELECT * FROM promo_variants ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllVariants(): List<PromoVariant>
+
+    @Query("SELECT * FROM promo_variants WHERE purchaseId = :purchaseId ORDER BY sortOrder ASC, id ASC")
+    suspend fun getVariantsForPurchase(purchaseId: Int): List<PromoVariant>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVariant(variant: PromoVariant): Long
+
+    @Update
+    suspend fun updateVariant(variant: PromoVariant)
+
+    @Delete
+    suspend fun deleteVariant(variant: PromoVariant)
+
+    @Query("DELETE FROM promo_variants WHERE purchaseId = :purchaseId")
+    suspend fun deleteVariantsForPurchase(purchaseId: Int)
+
+    @Query("DELETE FROM promo_variants")
+    suspend fun deleteAllVariants()
+}
+
+@Dao
+interface PromoImageDao {
+    @Query("SELECT * FROM promo_images ORDER BY sortOrder ASC, id ASC")
+    fun getAllImagesFlow(): Flow<List<PromoImage>>
+
+    @Query("SELECT * FROM promo_images ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllImages(): List<PromoImage>
+
+    @Query("SELECT * FROM promo_images WHERE variantId = :variantId ORDER BY sortOrder ASC, id ASC")
+    suspend fun getImagesForVariant(variantId: Int): List<PromoImage>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertImage(image: PromoImage): Long
+
+    @Delete
+    suspend fun deleteImage(image: PromoImage)
+
+    @Query("DELETE FROM promo_images WHERE variantId = :variantId")
+    suspend fun deleteImagesForVariant(variantId: Int)
+
+    @Query("DELETE FROM promo_images")
+    suspend fun deleteAllImages()
+}

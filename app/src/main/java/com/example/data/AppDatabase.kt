@@ -7,11 +7,17 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Purchase::class, Sale::class, Customer::class], version = 3, exportSchema = false)
+@Database(
+    entities = [Purchase::class, Sale::class, Customer::class, PromoVariant::class, PromoImage::class],
+    version = 4,
+    exportSchema = false
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun purchaseDao(): PurchaseDao
     abstract fun saleDao(): SaleDao
     abstract fun customerDao(): CustomerDao
+    abstract fun promoVariantDao(): PromoVariantDao
+    abstract fun promoImageDao(): PromoImageDao
 
     companion object {
         @Volatile
@@ -39,6 +45,46 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Adds multi-promotion support (variants with their own copy and images).
+        // Non destructive: existing purchases are kept and any previous marketingCopy
+        // is migrated into a first promotion so no data is lost.
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `promo_variants` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`purchaseId` INTEGER NOT NULL, " +
+                        "`label` TEXT, " +
+                        "`copy` TEXT, " +
+                        "`sortOrder` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`purchaseId`) REFERENCES `purchases`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_promo_variants_purchaseId` " +
+                        "ON `promo_variants` (`purchaseId`)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `promo_images` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`variantId` INTEGER NOT NULL, " +
+                        "`photoBase64` TEXT NOT NULL, " +
+                        "`sortOrder` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`variantId`) REFERENCES `promo_variants`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_promo_images_variantId` " +
+                        "ON `promo_images` (`variantId`)"
+                )
+                database.execSQL(
+                    "INSERT INTO `promo_variants` (`purchaseId`, `label`, `copy`, `sortOrder`) " +
+                        "SELECT `id`, 'Promoción', `marketingCopy`, 0 FROM `purchases` " +
+                        "WHERE `marketingCopy` IS NOT NULL AND TRIM(`marketingCopy`) <> ''"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -46,8 +92,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "importmanager_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                .fallbackToDestructiveMigration()
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
                 INSTANCE = instance
                 instance

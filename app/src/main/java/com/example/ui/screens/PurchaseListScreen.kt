@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.Purchase
 import com.example.data.Sale
 import com.example.data.Customer
+import com.example.data.PromoVariantWithImages
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppLogo
 import androidx.compose.material3.DropdownMenuItem
@@ -87,10 +88,12 @@ fun PurchaseListScreen(viewModel: MainViewModel) {
     val purchases by viewModel.purchases.collectAsState()
     val sales by viewModel.sales.collectAsState()
     val customers by viewModel.customers.collectAsState()
+    val promoVariants by viewModel.promoVariants.collectAsState()
+    val promoImages by viewModel.promoImages.collectAsState()
 
     var activeTab by remember { mutableStateOf("purchases") } // "purchases", "sales", "customers"
     var searchText by remember { mutableStateOf("") }
-    var selectedStatusFilter by remember { mutableStateOf("Todos") }
+    var selectedStatusFilter by remember { mutableStateOf("En Cuba") }
 
     // Dialogs state
     var purchaseToDelete by remember { mutableStateOf<Purchase?>(null) }
@@ -618,10 +621,20 @@ fun PurchaseListScreen(viewModel: MainViewModel) {
         val qtySold = salesForThis.sumOf { it.quantitySold }
         val stockRemaining = p.quantity - qtySold
 
+        val variantsForProduct = promoVariants
+            .filter { it.purchaseId == p.id }
+            .map { variant ->
+                PromoVariantWithImages(
+                    variant = variant,
+                    images = promoImages.filter { it.variantId == variant.id }
+                )
+            }
+
         com.example.ui.components.SharePreviewDialog(
             productName = p.name,
             initialText = com.example.lib.ShareHelper.buildShareText(p, stockRemaining),
             photoBase64 = p.photoBase64,
+            variants = variantsForProduct,
             onDismiss = { purchaseToShare = null },
             onNotify = { viewModel.showToast(it) }
         )

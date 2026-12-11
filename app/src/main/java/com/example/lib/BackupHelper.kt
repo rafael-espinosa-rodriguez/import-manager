@@ -7,6 +7,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.example.data.Purchase
 import com.example.data.Sale
+import com.example.data.PromoVariant
+import com.example.data.PromoImage
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -17,9 +19,14 @@ import java.util.Locale
 
 object BackupHelper {
 
-    fun serializeBackup(purchases: List<Purchase>, sales: List<Sale>): String {
+    fun serializeBackup(
+        purchases: List<Purchase>,
+        sales: List<Sale>,
+        promoVariants: List<PromoVariant> = emptyList(),
+        promoImages: List<PromoImage> = emptyList()
+    ): String {
         val root = JSONObject()
-        root.put("version", "1.0")
+        root.put("version", "1.1")
         root.put("app", "ImportManager")
         
         val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
@@ -66,6 +73,30 @@ object BackupHelper {
             salesArray.put(sObj)
         }
         dataObj.put("sales", salesArray)
+
+        val variantsArray = JSONArray()
+        for (v in promoVariants) {
+            val vObj = JSONObject()
+            vObj.put("id", v.id)
+            vObj.put("purchaseId", v.purchaseId)
+            vObj.put("label", v.label ?: JSONObject.NULL)
+            vObj.put("copy", v.copy ?: JSONObject.NULL)
+            vObj.put("sortOrder", v.sortOrder)
+            variantsArray.put(vObj)
+        }
+        dataObj.put("promoVariants", variantsArray)
+
+        val imagesArray = JSONArray()
+        for (img in promoImages) {
+            val iObj = JSONObject()
+            iObj.put("id", img.id)
+            iObj.put("variantId", img.variantId)
+            iObj.put("photoBase64", img.photoBase64)
+            iObj.put("sortOrder", img.sortOrder)
+            imagesArray.put(iObj)
+        }
+        dataObj.put("promoImages", imagesArray)
+
         dataObj.put("config", JSONObject()) // empty config placeholder
 
         root.put("data", dataObj)
@@ -80,7 +111,9 @@ object BackupHelper {
 
     class BackupData(
         val purchases: List<Purchase>,
-        val sales: List<Sale>
+        val sales: List<Sale>,
+        val promoVariants: List<PromoVariant> = emptyList(),
+        val promoImages: List<PromoImage> = emptyList()
     )
 
     fun deserializeBackup(jsonStr: String): BackupData {
@@ -148,7 +181,41 @@ object BackupHelper {
             )
         }
 
-        return BackupData(parsedPurchases, parsedSales)
+        // Promotions are optional so backups created before version 1.1 still import.
+        val parsedVariants = ArrayList<PromoVariant>()
+        if (dataObj.has("promoVariants")) {
+            val variantsArray = dataObj.getJSONArray("promoVariants")
+            for (i in 0 until variantsArray.length()) {
+                val vObj = variantsArray.getJSONObject(i)
+                parsedVariants.add(
+                    PromoVariant(
+                        id = vObj.optInt("id", 0),
+                        purchaseId = vObj.getInt("purchaseId"),
+                        label = if (vObj.isNull("label")) null else vObj.getString("label"),
+                        copy = if (vObj.isNull("copy")) null else vObj.getString("copy"),
+                        sortOrder = vObj.optInt("sortOrder", 0)
+                    )
+                )
+            }
+        }
+
+        val parsedImages = ArrayList<PromoImage>()
+        if (dataObj.has("promoImages")) {
+            val imagesArray = dataObj.getJSONArray("promoImages")
+            for (i in 0 until imagesArray.length()) {
+                val iObj = imagesArray.getJSONObject(i)
+                parsedImages.add(
+                    PromoImage(
+                        id = 0,
+                        variantId = iObj.getInt("variantId"),
+                        photoBase64 = iObj.getString("photoBase64"),
+                        sortOrder = iObj.optInt("sortOrder", 0)
+                    )
+                )
+            }
+        }
+
+        return BackupData(parsedPurchases, parsedSales, parsedVariants, parsedImages)
     }
 
     fun saveBackupToDownloads(context: Context, jsonContent: String): String {

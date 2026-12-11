@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.ForeignKey
 
@@ -57,4 +58,55 @@ data class Customer(
     val phone: String? = null,
     val address: String? = null,
     val notes: String? = null
+)
+
+@Entity(
+    tableName = "promo_variants",
+    foreignKeys = [
+        ForeignKey(
+            entity = Purchase::class,
+            parentColumns = ["id"],
+            childColumns = ["purchaseId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("purchaseId")]
+)
+data class PromoVariant(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val purchaseId: Int,
+    val label: String? = null,
+    val copy: String? = null,
+    val sortOrder: Int = 0
+)
+
+@Entity(
+    tableName = "promo_images",
+    foreignKeys = [
+        ForeignKey(
+            entity = PromoVariant::class,
+            parentColumns = ["id"],
+            childColumns = ["variantId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("variantId")]
+)
+data class PromoImage(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val variantId: Int,
+    val photoBase64: String,
+    val sortOrder: Int = 0
+)
+
+// Plain data holders (not Room entities) used by the UI and backup layer.
+data class PromoVariantWithImages(
+    val variant: PromoVariant,
+    val images: List<PromoImage>
+)
+
+data class PromoDraft(
+    val label: String? = null,
+    val copy: String? = null,
+    val images: List<String> = emptyList()
 )

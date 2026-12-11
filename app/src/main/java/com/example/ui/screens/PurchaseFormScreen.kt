@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,9 +27,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -51,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,6 +72,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Purchase
+import com.example.data.PromoDraft
+import com.example.data.PromoImage
+import com.example.data.PromoVariant
+import com.example.data.PromoVariantWithImages
 import com.example.lib.ImageCompressor
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppLogo
@@ -107,6 +115,10 @@ fun PurchaseFormScreen(viewModel: MainViewModel) {
     var shippingAgency by remember { mutableStateOf("") }
     
     var photoBase64 by remember { mutableStateOf<String?>(null) }
+
+    // Alternative promotions (each one has its own copy and one or more images)
+    val promoDrafts = remember { mutableStateListOf<PromoDraft>() }
+    var promoPickerIndex by remember { mutableStateOf<Int?>(null) }
 
     // Dropdown expanded states
     var statusExpanded by remember { mutableStateOf(false) }
@@ -158,6 +170,11 @@ fun PurchaseFormScreen(viewModel: MainViewModel) {
             shippingAgency = ""
             photoBase64 = null
         }
+
+        promoDrafts.clear()
+        if (editingPurchase != null) {
+            promoDrafts.addAll(viewModel.getPromoDrafts(editingPurchase!!.id))
+        }
     }
 
     // Image Picker launcher
@@ -170,6 +187,22 @@ fun PurchaseFormScreen(viewModel: MainViewModel) {
                 if (compressed != null) {
                     photoBase64 = compressed
                 }
+            }
+        }
+    }
+
+    // Multi-image picker for the promotion variants
+    val promoImagesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        val index = promoPickerIndex
+        promoPickerIndex = null
+        if (index == null || uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val encoded = uris.mapNotNull { ImageCompressor.uriToBase64(context, it) }
+            if (encoded.isNotEmpty()) {
+                val current = promoDrafts.getOrNull(index) ?: return@launch
+                promoDrafts[index] = current.copy(images = current.images + encoded)
             }
         }
     }
@@ -364,6 +397,150 @@ fun PurchaseFormScreen(viewModel: MainViewModel) {
                 Text(
                     text = "Compartir Producto",
                     fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Seccion 1b: PROMOCIONES ALTERNATIVAS
+            SectionHeader(title = "PROMOCIONES ALTERNATIVAS (OPCIONAL)")
+
+            Text(
+                text = "Añade varias promociones para el mismo producto. Cada una puede tener su propio texto y una o varias imágenes, para ir variando el tipo de promoción al compartir.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            promoDrafts.forEachIndexed { index, draft ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Promoción ${index + 1}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            IconButton(
+                                onClick = { promoDrafts.removeAt(index) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Eliminar promoción",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = draft.label ?: "",
+                            onValueChange = { promoDrafts[index] = draft.copy(label = it) },
+                            label = { Text("Nombre de la promoción (opcional)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        OutlinedTextField(
+                            value = draft.copy ?: "",
+                            onValueChange = { promoDrafts[index] = draft.copy(copy = it) },
+                            label = { Text("Copy de esta promoción") },
+                            placeholder = { Text("Texto que se enviará al compartir esta promoción.") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(110.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            draft.images.forEachIndexed { imgIndex, encoded ->
+                                PromoImageThumb(
+                                    base64 = encoded,
+                                    onRemove = {
+                                        promoDrafts[index] = draft.copy(
+                                            images = draft.images.filterIndexed { i, _ -> i != imgIndex }
+                                        )
+                                    }
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    promoPickerIndex = index
+                                    promoImagesLauncher.launch("image/*")
+                                },
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Añadir imágenes",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = { promoDrafts.add(PromoDraft()) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .testTag("form_add_promo_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Añadir promoción",
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -732,7 +909,8 @@ fun PurchaseFormScreen(viewModel: MainViewModel) {
                             trackingNumber = trackingNumber.ifBlank { null },
                             shippingAgency = shippingAgency.ifBlank { null },
                             marketingCopy = copyText.ifBlank { null }
-                        )
+                        ),
+                        promoDrafts.toList()
                     )
                 },
                 enabled = name.trim().length >= 3,
@@ -782,10 +960,31 @@ fun PurchaseFormScreen(viewModel: MainViewModel) {
             marketingCopy = copyText.ifBlank { null }
         )
 
+        val draftVariants = promoDrafts.mapIndexed { index, draft ->
+            PromoVariantWithImages(
+                variant = PromoVariant(
+                    id = -(index + 1),
+                    purchaseId = editingPurchase?.id ?: 0,
+                    label = draft.label?.takeIf { it.isNotBlank() },
+                    copy = draft.copy?.takeIf { it.isNotBlank() },
+                    sortOrder = index
+                ),
+                images = draft.images.mapIndexed { imgIndex, encoded ->
+                    PromoImage(
+                        id = 0,
+                        variantId = -(index + 1),
+                        photoBase64 = encoded,
+                        sortOrder = imgIndex
+                    )
+                }
+            )
+        }
+
         com.example.ui.components.SharePreviewDialog(
             productName = previewPurchase.name,
             initialText = com.example.lib.ShareHelper.buildShareText(previewPurchase),
             photoBase64 = photoBase64,
+            variants = draftVariants,
             onDismiss = { showShareDialog = false },
             onNotify = { viewModel.showToast(it) }
         )
@@ -853,5 +1052,47 @@ fun CalculationRow(
             color = valueColor,
             fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal
         )
+    }
+}
+
+@Composable
+private fun PromoImageThumb(base64: String, onRemove: () -> Unit) {
+    val bitmap = remember(base64) {
+        try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF262626))
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Imagen de la promoción",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
+        IconButton(
+            onClick = onRemove,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(20.dp)
+                .background(Color(0xAA000000), CircleShape)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Delete,
+                contentDescription = "Quitar imagen",
+                tint = Color.White,
+                modifier = Modifier.size(12.dp)
+            )
+        }
     }
 }

@@ -8,6 +8,9 @@ import com.example.data.AppDatabase
 import com.example.data.Purchase
 import com.example.data.Sale
 import com.example.data.Customer
+import com.example.data.PromoVariant
+import com.example.data.PromoImage
+import com.example.data.PromoDraft
 import com.example.lib.BackupHelper
 import com.example.lib.SecurityPreferences
 import kotlinx.coroutines.Job
@@ -32,6 +35,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val purchaseDao = db.purchaseDao()
     private val saleDao = db.saleDao()
     private val customerDao = db.customerDao()
+    private val promoVariantDao = db.promoVariantDao()
+    private val promoImageDao = db.promoImageDao()
 
     private val exchangePrefs = application.getSharedPreferences("exchange_rates", Context.MODE_PRIVATE)
 
@@ -69,6 +74,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val customers: StateFlow<List<Customer>> = customerDao.getAllCustomersFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val promoVariants: StateFlow<List<PromoVariant>> = promoVariantDao.getAllVariantsFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val promoImages: StateFlow<List<PromoImage>> = promoImageDao.getAllImagesFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _toastMessage = MutableSharedFlow<String>()
@@ -109,7 +120,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (securityPrefs.isLocked()) return false
         val ok = securityPrefs.verifyPin(pin)
         if (ok) {
-            _activeScreen.value = "dashboard"
+            _activeScreen.value = "history"
             viewModelScope.launch { _toastMessage.emit("¡Bienvenido!") }
         } else {
             val remaining = securityPrefs.getLockTimeRemainingSecs()
@@ -131,7 +142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun createPin(pin: String) {
         securityPrefs.setPin(pin)
         _pinExists.value = true
-        _activeScreen.value = "dashboard"
+        _activeScreen.value = "history"
         viewModelScope.launch { _toastMessage.emit("PIN creado con éxito. ¡Bienvenido!") }
     }
 
@@ -149,14 +160,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetApp() {
         viewModelScope.launch {
-            purchaseDao.deleteAllPurchases()
-            saleDao.deleteAllSales()
-            customerDao.deleteAllCustomers()
-            
-            securityPrefs.clearAll()
-            _pinExists.value = false
-            _activeScreen.value = "setup_pin"
-            _toastMessage.emit("Aplicación restablecida. Datos borrados.")
+            try {
+                // Order matters when foreign keys cascade.
+                promoImageDao.deleteAllImages()
+                promoVariantDao.deleteAllVariants()
+                saleDao.deleteAllSales()
+                purchaseDao.deleteAllPurchases()
+                customerDao.deleteAllCustomers()
+
+                // Remove any cached share images (copies live in cacheDir/share).
+                runCatching {
+                    java.io.File(getApplication<Application>().cacheDir, "share")
+                        .listFiles()
+                        ?.forEach { it.delete() }
+                }
+
+                securityPrefs.clearAll()
+                _pinExists.value = false
+                _activeScreen.value = "setup_pin"
+                _toastMessage.emit("Aplicación restablecida. Datos borrados.")
+            } catch (e: Exception) {
+                e.printStackTrace()
+                _toastMessage.emit("Error al borrar los datos: ${e.message}")
+            }
         }
     }
 
@@ -174,16 +200,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { _toastMessage.emit("Tasas de cambio actualizadas.") }
     }
 
-    fun savePurchase(purchase: Purchase) {
+    fun savePurchase(purchase: Purchase, promos: List<PromoDraft> = emptyList()) {
         viewModelScope.launch {
-            if (purchase.id == 0) {
-                purchaseDao.insertPurchase(purchase)
-                _toastMessage.emit("Compra registrada correctamente.")
-            } else {
-                purchaseDao.updatePurchase(purchase)
-                _toastMessage.emit("Compra actualizada correctamente.")
+            try {
+                val purchaseId: Int
+                if (purchase.id == 0) {
+                    purchaseId = purchaseDao.insertPurchase(purchase).toInt()
+                    _toastMessage.emit("Compra registrada correctamente.")
+                } else {
+                    purchaseDao.updatePurchase(purchase)
+                    purchaseId = purchase.id
+                    _toastMessage.emit("Compra actualizada correctamente.")
+                }
+                replacePromotions(purchaseId, promos)
+                _activeScreen.value = "history"
+            } catch (e: Exception) {
+                e.printStackTrace()
+                _toastMessage.emit("Error al guardar: ${e.message}")
             }
-            _activeScreen.value = "history"
+        }
+    }
+
+    private suspend fun replacePromotions(purchaseId: Int, promos: List<PromoDraft>) {
+        promoVariantDao.deleteVariantsForPurchase(purchaseId)
+        promos.forEachIndexed { index, draft ->
+            val hasContent = draft.copy?.isNotBlank() == true ||
+                draft.label?.isNotBlank() == true ||
+                draft.images.isNotEmpty()
+            if (!hasContent) return@forEachIndexed
+
+            val variantId = promoVariantDao.insertVariant(
+                PromoVariant(
+                    purchaseId = purchaseId,
+                    label = draft.label?.takeIf { it.isNotBlank() },
+                    copy = draft.copy?.takeIf { it.isNotBlank() },
+                    sortOrder = index
+                )
+            ).toInt()
+
+            draft.images.forEachIndexed { imgIndex, base64 ->
+                promoImageDao.insertImage(
+                    PromoImage(
+                        variantId = variantId,
+                        photoBase64 = base64,
+                        sortOrder = imgIndex
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun getPromoDrafts(purchaseId: Int): List<PromoDraft> {
+        val variants = promoVariantDao.getVariantsForPurchase(purchaseId)
+        return variants.map { variant ->
+            PromoDraft(
+                label = variant.label,
+                copy = variant.copy,
+                images = promoImageDao.getImagesForVariant(variant.id).map { it.photoBase64 }
+            )
         }
     }
 
@@ -295,18 +369,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportBackup(context: Context): String {
-        return try {
-            val currentPurchases = purchases.value
-            val currentSales = sales.value
-            val serialized = BackupHelper.serializeBackup(currentPurchases, currentSales)
-            val fileName = BackupHelper.saveBackupToDownloads(context, serialized)
-            viewModelScope.launch { _toastMessage.emit("Respaldo exportado correctamente a Descargas: $fileName") }
-            fileName
-        } catch (e: Exception) {
-            e.printStackTrace()
-            viewModelScope.launch { _toastMessage.emit("Error al exportar: ${e.message}") }
-            ""
+    fun exportBackup(context: Context) {
+        viewModelScope.launch {
+            try {
+                val serialized = BackupHelper.serializeBackup(
+                    purchases.value,
+                    sales.value,
+                    promoVariantDao.getAllVariants(),
+                    promoImageDao.getAllImages()
+                )
+                val fileName = BackupHelper.saveBackupToDownloads(context, serialized)
+                _toastMessage.emit("Respaldo exportado correctamente a Descargas: $fileName")
+            } catch (e: Exception) {
+                e.printStackTrace()
+                _toastMessage.emit("Error al exportar: ${e.message}")
+            }
         }
     }
 
@@ -315,8 +392,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val backupData = BackupHelper.deserializeBackup(jsonStr)
                 
-                purchaseDao.deleteAllPurchases()
+                promoImageDao.deleteAllImages()
+                promoVariantDao.deleteAllVariants()
                 saleDao.deleteAllSales()
+                purchaseDao.deleteAllPurchases()
                 
                 val purchaseIdMap = HashMap<Int, Int>()
                 for (p in backupData.purchases) {
@@ -331,204 +410,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         saleDao.insertSale(s.copy(id = 0, purchaseId = mappedPurchaseId))
                     }
                 }
+
+                val variantIdMap = HashMap<Int, Int>()
+                for (v in backupData.promoVariants) {
+                    val mappedPurchaseId = purchaseIdMap[v.purchaseId] ?: continue
+                    val newVariantId = promoVariantDao.insertVariant(
+                        v.copy(id = 0, purchaseId = mappedPurchaseId)
+                    ).toInt()
+                    variantIdMap[v.id] = newVariantId
+                }
+
+                for (img in backupData.promoImages) {
+                    val mappedVariantId = variantIdMap[img.variantId] ?: continue
+                    promoImageDao.insertImage(
+                        img.copy(id = 0, variantId = mappedVariantId)
+                    )
+                }
                 
                 _toastMessage.emit("Respaldo restaurado: ${backupData.purchases.size} compras importadas.")
-                _activeScreen.value = "dashboard"
+                _activeScreen.value = "history"
             } catch (e: SecurityException) {
                 _toastMessage.emit("Error: Archivo corrupto o modificado")
             } catch (e: Exception) {
                 _toastMessage.emit("Error: Archivo no válido")
             }
-        }
-    }
-
-    fun loadTestData() {
-        viewModelScope.launch {
-            purchaseDao.deleteAllPurchases()
-            saleDao.deleteAllSales()
-
-            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            val date3DaysAgo = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - 3 * 24 * 3600 * 1000L))
-            val date7DaysAgo = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - 7 * 24 * 3600 * 1000L))
-            val date15DaysAgo = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - 15 * 24 * 3600 * 1000L))
-
-            val pbId = purchaseDao.insertPurchase(
-                Purchase(
-                    name = "Power Bank 20000mAh",
-                    category = "Electrónica",
-                    description = "Carga rápida 22.5W con cables integrados",
-                    quantity = 10,
-                    unitCostUsd = 15.0,
-                    status = "En Cuba",
-                    purchaseDate = date15DaysAgo,
-                    shippingMethod = "Por Peso",
-                    weightKg = 0.45,
-                    unitShippingCostUsd = 2.5,
-                    otherExpensesUsd = 5.0,
-                    potentialSellingPriceUsd = 30.0
-                )
-            ).toInt()
-
-            val zdId = purchaseDao.insertPurchase(
-                Purchase(
-                    name = "Zapatillas Deportivas",
-                    category = "Ropa",
-                    description = "Talla 42, color negro transpirable",
-                    quantity = 5,
-                    unitCostUsd = 25.0,
-                    status = "Vendido",
-                    purchaseDate = date15DaysAgo,
-                    shippingMethod = "Por Dimensiones",
-                    lengthCm = 30.0,
-                    widthCm = 20.0,
-                    heightCm = 12.0,
-                    unitShippingCostUsd = 5.0,
-                    otherExpensesUsd = 10.0,
-                    potentialSellingPriceUsd = 55.0
-                )
-            ).toInt()
-
-            val abId = purchaseDao.insertPurchase(
-                Purchase(
-                    name = "Auriculares Bluetooth",
-                    category = "Electrónica",
-                    description = "Cancelación activa de ruido, estuche táctil",
-                    quantity = 20,
-                    unitCostUsd = 8.0,
-                    status = "En Tránsito",
-                    purchaseDate = date7DaysAgo,
-                    shippingMethod = "Por Peso",
-                    weightKg = 0.1,
-                    unitShippingCostUsd = 1.0,
-                    otherExpensesUsd = 4.0,
-                    potentialSellingPriceUsd = 20.0
-                )
-            ).toInt()
-
-            val rsId = purchaseDao.insertPurchase(
-                Purchase(
-                    name = "Reloj Smartwatch",
-                    category = "Electrónica",
-                    description = "Pantalla AMOLED, sensor cardíaco",
-                    quantity = 3,
-                    unitCostUsd = 30.0,
-                    status = "En Cuba",
-                    purchaseDate = date3DaysAgo,
-                    shippingMethod = "Por Peso",
-                    weightKg = 0.25,
-                    unitShippingCostUsd = 3.0,
-                    otherExpensesUsd = 6.0,
-                    potentialSellingPriceUsd = 65.0
-                )
-            ).toInt()
-
-            val miId = purchaseDao.insertPurchase(
-                Purchase(
-                    name = "Mochila Impermeable",
-                    category = "Accesorios",
-                    description = "Capacidad 35L con compartimento para laptop",
-                    quantity = 8,
-                    unitCostUsd = 12.0,
-                    status = "Planificado",
-                    purchaseDate = todayStr,
-                    shippingMethod = "Por Dimensiones",
-                    lengthCm = 45.0,
-                    widthCm = 32.0,
-                    heightCm = 15.0,
-                    unitShippingCostUsd = 4.0,
-                    otherExpensesUsd = 0.0,
-                    potentialSellingPriceUsd = 25.0
-                )
-            ).toInt()
-
-            val smId = purchaseDao.insertPurchase(
-                Purchase(
-                    name = "Set de Maquillaje",
-                    category = "Belleza",
-                    description = "Estuche profesional de 24 piezas",
-                    quantity = 6,
-                    unitCostUsd = 18.0,
-                    status = "En Cuba",
-                    purchaseDate = date3DaysAgo,
-                    shippingMethod = "Por Peso",
-                    weightKg = 0.6,
-                    unitShippingCostUsd = 3.5,
-                    otherExpensesUsd = 2.0,
-                    potentialSellingPriceUsd = 40.0
-                )
-            ).toInt()
-
-            val llId = purchaseDao.insertPurchase(
-                Purchase(
-                    name = "Linterna LED Recargable",
-                    category = "Electrónica",
-                    description = "Foco de alta potencia, zoom y puerto USB",
-                    quantity = 15,
-                    unitCostUsd = 5.0,
-                    status = "En Cuba",
-                    purchaseDate = date7DaysAgo,
-                    shippingMethod = "Por Peso",
-                    weightKg = 0.15,
-                    unitShippingCostUsd = 1.2,
-                    otherExpensesUsd = 3.0,
-                    potentialSellingPriceUsd = 12.0
-                )
-            ).toInt()
-
-            val cgId = purchaseDao.insertPurchase(
-                Purchase(
-                    name = "Café Grano Premium",
-                    category = "Alimentos",
-                    description = "Bolsa de 1kg, tostado medio",
-                    quantity = 12,
-                    unitCostUsd = 10.0,
-                    status = "Planificado",
-                    purchaseDate = todayStr,
-                    shippingMethod = "Por Peso",
-                    weightKg = 1.0,
-                    unitShippingCostUsd = 2.0,
-                    otherExpensesUsd = 0.0,
-                    potentialSellingPriceUsd = 22.0
-                )
-            ).toInt()
-
-            saleDao.insertSale(
-                Sale(
-                    purchaseId = pbId,
-                    quantitySold = 4,
-                    pricePerUnitUsd = 30.0,
-                    saleDate = date3DaysAgo
-                )
-            )
-
-            saleDao.insertSale(
-                Sale(
-                    purchaseId = zdId,
-                    quantitySold = 5,
-                    pricePerUnitUsd = 55.0,
-                    saleDate = date3DaysAgo
-                )
-            )
-
-            saleDao.insertSale(
-                Sale(
-                    purchaseId = rsId,
-                    quantitySold = 2,
-                    pricePerUnitUsd = 65.0,
-                    saleDate = todayStr
-                )
-            )
-
-            saleDao.insertSale(
-                Sale(
-                    purchaseId = smId,
-                    quantitySold = 3,
-                    pricePerUnitUsd = 40.0,
-                    saleDate = todayStr
-                )
-            )
-
-            _toastMessage.emit("Datos de prueba cargados.")
         }
     }
 }

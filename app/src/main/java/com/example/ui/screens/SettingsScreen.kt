@@ -26,7 +26,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
@@ -249,16 +248,6 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 icon = Icons.Default.Restore,
                 testTag = "settings_restore_backup",
                 onClick = { filePickerLauncher.launch("application/json") }
-            )
-
-            Divider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp, modifier = Modifier.padding(vertical = 10.dp))
-
-            SettingsRow(
-                title = "Cargar Datos de Prueba",
-                description = "Genera automáticamente 8 productos importados de muestra con categorías, pesos, ventas y costos para pruebas.",
-                icon = Icons.Default.DeveloperMode,
-                testTag = "settings_load_test_data",
-                onClick = { viewModel.loadTestData() }
             )
         }
 

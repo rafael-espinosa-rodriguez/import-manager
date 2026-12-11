@@ -21,3 +21,4 @@ build_out.log
 build_err.log
 build_pid.txt
 bpid.txt
+.device-backup/

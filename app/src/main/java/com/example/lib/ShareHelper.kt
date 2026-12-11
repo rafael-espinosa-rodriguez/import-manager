@@ -38,27 +38,48 @@ object ShareHelper {
 
     fun imageUriFromBase64(context: Context, base64: String?): Uri? {
         if (base64.isNullOrBlank()) return null
-        return try {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
-            val dir = File(context.cacheDir, "share").apply { mkdirs() }
-            val file = File(dir, "share_image.jpg")
-            FileOutputStream(file).use { it.write(bytes) }
-            FileProvider.getUriForFile(context, context.packageName + AUTHORITY_SUFFIX, file)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
+        return imageUrisFromBase64List(context, listOf(base64)).firstOrNull()
     }
 
-    fun shareToWhatsApp(context: Context, text: String, imageUri: Uri?): Boolean =
-        shareWithPackages(context, WHATSAPP_PACKAGES, text, imageUri)
+    /**
+     * Writes one cache file per image and returns their content URIs, ready to be
+     * attached to an ACTION_SEND / ACTION_SEND_MULTIPLE intent.
+     */
+    fun imageUrisFromBase64List(context: Context, base64List: List<String>): List<Uri> {
+        if (base64List.isEmpty()) return emptyList()
+        val dir = File(context.cacheDir, "share").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
 
-    fun shareToFacebook(context: Context, text: String, imageUri: Uri?): Boolean =
-        shareWithPackages(context, FACEBOOK_PACKAGES, text, imageUri)
+        val uris = ArrayList<Uri>(base64List.size)
+        for ((index, base64) in base64List.withIndex()) {
+            if (base64.isBlank()) continue
+            try {
+                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                val file = File(dir, "share_image_$index.jpg")
+                FileOutputStream(file).use { it.write(bytes) }
+                uris.add(
+                    FileProvider.getUriForFile(
+                        context,
+                        context.packageName + AUTHORITY_SUFFIX,
+                        file
+                    )
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return uris
+    }
 
-    fun shareViaChooser(context: Context, text: String, imageUri: Uri?): Boolean {
+    fun shareToWhatsApp(context: Context, text: String, imageUris: List<Uri>): Boolean =
+        shareWithPackages(context, WHATSAPP_PACKAGES, text, imageUris)
+
+    fun shareToFacebook(context: Context, text: String, imageUris: List<Uri>): Boolean =
+        shareWithPackages(context, FACEBOOK_PACKAGES, text, imageUris)
+
+    fun shareViaChooser(context: Context, text: String, imageUris: List<Uri>): Boolean {
         return try {
-            val intent = buildSendIntent(text, imageUri)
+            val intent = buildSendIntent(text, imageUris)
             context.startActivity(Intent.createChooser(intent, "Compartir con..."))
             true
         } catch (e: ActivityNotFoundException) {
@@ -70,11 +91,11 @@ object ShareHelper {
         context: Context,
         packages: List<String>,
         text: String,
-        imageUri: Uri?
+        imageUris: List<Uri>
     ): Boolean {
         for (pkg in packages) {
             try {
-                val intent = buildSendIntent(text, imageUri).setPackage(pkg)
+                val intent = buildSendIntent(text, imageUris).setPackage(pkg)
                 context.startActivity(intent)
                 return true
             } catch (e: ActivityNotFoundException) {
@@ -84,13 +105,24 @@ object ShareHelper {
         return false
     }
 
-    private fun buildSendIntent(text: String, imageUri: Uri?): Intent {
-        return Intent(Intent.ACTION_SEND).apply {
-            type = if (imageUri != null) "image/*" else "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
-            if (imageUri != null) {
-                putExtra(Intent.EXTRA_STREAM, imageUri)
+    private fun buildSendIntent(text: String, imageUris: List<Uri>): Intent {
+        return if (imageUris.size > 1) {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "image/*"
+                putExtra(Intent.EXTRA_TEXT, text)
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(imageUris))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND).apply {
+                if (imageUris.isNotEmpty()) {
+                    type = "image/*"
+                    putExtra(Intent.EXTRA_STREAM, imageUris.first())
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } else {
+                    type = "text/plain"
+                }
+                putExtra(Intent.EXTRA_TEXT, text)
             }
         }
     }
